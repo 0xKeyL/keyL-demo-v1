@@ -1,0 +1,13 @@
+{
+  "event": "issue.assigned",
+  "repository": "0xKeyL/keyL-demo-v1",
+  "issue": {
+    "id": "KEY-999",
+    "uuid": "replace-with-real-linear-issue-uuid",
+    "identifier": "KEY-999",
+    "url": "https://linear.app/demo-v1/issue/KEY-999/demo-bug",
+    "title": "Fix division helper bug in buggy_math demo",
+    "description": "The divide helper in demo_target/buggy_math.py multiplies instead of dividing. Please repair it, run regression tests, and prepare a PR.",
+    "labels": ["bug", "demo", "safe-to-auto-fix"]
+  }
+}

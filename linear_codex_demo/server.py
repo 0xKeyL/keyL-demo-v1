@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
@@ -10,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+from linear_codex_demo.linear_client import LinearApiError, LinearClient
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -30,9 +33,12 @@ class RunRecord:
     labels: list[str]
     status: str
     repository: str
+    issue_uuid: str | None = None
+    issue_url: str | None = None
     branch_name: str | None = None
     commit_sha: str | None = None
     compare_url: str | None = None
+    pr_url: str | None = None
     tests_passed: bool = False
     activity: list[str] = field(default_factory=list)
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -82,11 +88,18 @@ def send_json(handler: BaseHTTPRequestHandler, payload: dict[str, Any], status: 
     handler.wfile.write(body)
 
 
-def parse_issue_payload(payload: dict[str, Any]) -> tuple[str, str, str, list[str], str]:
+def parse_issue_payload(payload: dict[str, Any]) -> tuple[str, str | None, str | None, str, str, list[str], str]:
     issue = payload.get("issue", {})
     repository = payload.get("repository", "0xKeyL/keyL-demo-v1")
+    issue_uuid = issue.get("uuid")
+    raw_id = str(issue.get("id", "KEY-UNKNOWN"))
+    identifier = str(issue.get("identifier") or raw_id)
+    if issue_uuid is None and "-" in raw_id and raw_id.count("-") == 4:
+        issue_uuid = raw_id
     return (
-        str(issue.get("id", "KEY-UNKNOWN")),
+        identifier,
+        str(issue_uuid) if issue_uuid else None,
+        issue.get("url"),
         str(issue.get("title", "Untitled issue")),
         str(issue.get("description", "")),
         [str(label) for label in issue.get("labels", [])],
@@ -97,6 +110,42 @@ def parse_issue_payload(payload: dict[str, Any]) -> tuple[str, str, str, list[st
 def record_activity(run: RunRecord, message: str) -> None:
     run.activity.append(message)
     run.updated_at = now_iso()
+
+
+def maybe_get_linear_client() -> LinearClient | None:
+    token = os.getenv("LINEAR_API_TOKEN", "").strip()
+    if not token:
+        return None
+    return LinearClient(token)
+
+
+def write_linear_comment(run: RunRecord, body: str) -> None:
+    if not run.issue_uuid:
+        return
+    client = maybe_get_linear_client()
+    if not client:
+        return
+    try:
+        client.create_comment(run.issue_uuid, body)
+        record_activity(run, "Synced a comment back to Linear.")
+    except LinearApiError as exc:
+        record_activity(run, f"Linear comment sync failed: {exc}")
+
+
+def update_linear_state(run: RunRecord, preferred_names: list[str]) -> None:
+    if not run.issue_uuid:
+        return
+    client = maybe_get_linear_client()
+    if not client:
+        return
+    try:
+        issue = client.get_issue(run.issue_uuid)
+        state_id = client.find_team_state_id(issue.team_id, preferred_names)
+        if state_id:
+            client.update_issue_state(issue.id, state_id)
+            record_activity(run, f"Updated Linear issue state to one of: {', '.join(preferred_names)}.")
+    except LinearApiError as exc:
+        record_activity(run, f"Linear state sync failed: {exc}")
 
 
 def repo_remote_url() -> str:
@@ -191,6 +240,17 @@ def execute_run(run: RunRecord, push: bool) -> RunRecord:
     run.status = "executing"
     run.branch_name = branch_name
     record_activity(run, f"Created execution plan for branch {branch_name}.")
+    update_linear_state(run, ["In Progress"])
+    write_linear_comment(
+        run,
+        "\n".join(
+            [
+                "Codex accepted this issue and started the automated fix run.",
+                f"- Planned branch: `{branch_name}`",
+                f"- Repository: `{run.repository}`",
+            ]
+        ),
+    )
 
     create_branch(branch_name, base_branch)
     record_activity(run, "Checked out working branch.")
@@ -219,6 +279,20 @@ def execute_run(run: RunRecord, push: bool) -> RunRecord:
 
     run.compare_url = github_compare_url(remote, base_branch, branch_name)
     record_activity(run, f"Prepared compare URL {run.compare_url}.")
+    review_state = ["In Review"] if push else ["In Progress"]
+    update_linear_state(run, review_state)
+    write_linear_comment(
+        run,
+        "\n".join(
+            [
+                "Codex completed the automated bug-fix run.",
+                f"- Branch: `{branch_name}`",
+                f"- Commit: `{run.commit_sha}`",
+                f"- Tests passed: `{str(run.tests_passed).lower()}`",
+                f"- Compare URL: {run.compare_url}",
+            ]
+        ),
+    )
 
     reset_to_branch(base_branch)
     record_activity(run, f"Returned workspace to {base_branch}.")
@@ -262,7 +336,7 @@ class DemoHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/webhooks/linear":
-            issue_id, title, description, labels, repository = parse_issue_payload(payload)
+            issue_id, issue_uuid, issue_url, title, description, labels, repository = parse_issue_payload(payload)
             run_id = next_run_id(runs)
             run = RunRecord(
                 run_id=run_id,
@@ -272,6 +346,8 @@ class DemoHandler(BaseHTTPRequestHandler):
                 labels=labels,
                 status="triaged",
                 repository=repository,
+                issue_uuid=issue_uuid,
+                issue_url=str(issue_url) if issue_url else None,
             )
             record_activity(run, "Accepted Linear issue webhook.")
             record_activity(run, "Run is ready for execution.")
