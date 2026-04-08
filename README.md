@@ -14,6 +14,8 @@ The demo is intentionally small and uses only the Python standard library.
 ## Repository Layout
 
 - `linear_codex_demo/server.py`: HTTP service for webhook intake and run execution.
+- `linear_codex_demo/linear_client.py`: minimal Linear GraphQL client for issue creation, comments, and state updates.
+- `linear_codex_demo/live_demo.py`: helper script that creates a real Linear issue and runs the local demo end to end.
 - `demo_target/buggy_math.py`: a tiny module with an intentional bug.
 - `tests/test_buggy_math.py`: regression test for the demo bug.
 - `sample_payloads/linear_issue_assigned.json`: example Linear issue payload.
@@ -52,8 +54,16 @@ The demo is intentionally small and uses only the Python standard library.
      -d '{"push": true}'
    ```
 
+5. To create a real Linear issue and see comments/state updates in Linear:
+
+   ```bash
+   export LINEAR_API_TOKEN='your-token'
+   python3 -m linear_codex_demo.live_demo --team KEY --push
+   ```
+
 ## Notes
 
 - The demo issue payload targets a known safe bug fix in `demo_target/buggy_math.py`.
 - The service only auto-fixes issues whose title or description mentions the division helper demo.
+- When `LINEAR_API_TOKEN` is set and the webhook payload includes a Linear issue UUID, the service comments back to the issue and updates its workflow state.
 - PR creation is represented by a GitHub compare URL, which can be used to open a pull request from the pushed branch.
