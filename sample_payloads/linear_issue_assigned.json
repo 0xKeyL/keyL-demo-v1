@@ -1,0 +1,10 @@
+{
+  "event": "issue.assigned",
+  "repository": "0xKeyL/keyL-demo-v1",
+  "issue": {
+    "id": "KEY-101",
+    "title": "Fix division helper bug in buggy_math demo",
+    "description": "The divide helper in demo_target/buggy_math.py multiplies instead of dividing. Please repair it, run regression tests, and prepare a PR.",
+    "labels": ["bug", "safe-to-auto-fix", "demo"]
+  }
+}
