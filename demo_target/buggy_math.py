@@ -8,4 +8,4 @@ def divide(left: float, right: float) -> float:
     has a deterministic bug to fix during the demo.
     """
 
-    return left * right
+    return left / right
